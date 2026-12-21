@@ -44,8 +44,25 @@ export async function razorpay<T>(keys: RazorpayKeys, path: string, init: { meth
         signal: AbortSignal.timeout(10_000),
     })
     const data = await res.json().catch(() => ({}))
-    if (!res.ok) throw new Error(`Razorpay ${res.status}: ${data?.error?.description ?? 'request failed'}`)
+    if (!res.ok) throw Object.assign(new Error(`Razorpay ${res.status}: ${data?.error?.description ?? 'request failed'}`), { status: res.status })
     return data as T
+}
+
+/**
+ * Reads one order and its payments directly. Razorpay's order search (the receipt lookup) shows a new order only
+ * after about 25 seconds, but a direct read is always current. Returns null when the order belongs to another
+ * registration or Razorpay does not know it (say, an order saved in test mode, after switching to live keys).
+ */
+export async function fetchOrderWithPayments(keys: RazorpayKeys, orderId: string, receipt: string): Promise<RazorpayOrder | null> {
+    try {
+        const order = await razorpay<RazorpayOrder>(keys, `/orders/${orderId}`)
+        if (order.receipt !== receipt) return null
+        const payments = await razorpay<{ items: RazorpayPayment[] }>(keys, `/orders/${orderId}/payments`)
+        return { ...order, payments: { items: payments.items } }
+    } catch (error) {
+        if ((error as { status?: number }).status === 400) return null
+        throw error // Razorpay unreachable: let the student retry rather than risk a second order
+    }
 }
 
 // One fixed receipt per student + program, so a retry finds the earlier order instead of making a new one.

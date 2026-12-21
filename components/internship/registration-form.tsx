@@ -41,6 +41,28 @@ const selectClass = 'bg-white/10 border-white/20 text-white focus:ring-[#8bc34a]
 const menuClass = 'bg-[#002855] border-white/10 text-white'
 const optionClass = 'focus:bg-[#8bc34a]/20 focus:text-white cursor-pointer'
 
+// Remembers which Razorpay order this browser opened per email + program. Razorpay's order search shows a new
+// order only after ~25 s, so a quick retry sends this id and the server reads that order directly.
+const ORDERS_KEY = 'hsi-internship-orders'
+const orderKey = (email: string, program: string) => `${email.trim().toLowerCase()}|${program}`
+
+function savedOrders(): Record<string, string> {
+    try {
+        const saved = JSON.parse(localStorage.getItem(ORDERS_KEY) ?? '{}')
+        return saved && typeof saved === 'object' ? saved : {}
+    } catch {
+        return {}
+    }
+}
+
+function saveOrder(email: string, program: string, orderId: string) {
+    try {
+        localStorage.setItem(ORDERS_KEY, JSON.stringify({ ...savedOrders(), [orderKey(email, program)]: orderId }))
+    } catch {
+        // Storage can be blocked (private browsing); the server's own lookup catches up within seconds.
+    }
+}
+
 interface RegistrationFormProps {
     program: string
     onProgramChange: (program: string) => void
@@ -99,7 +121,7 @@ export function RegistrationForm({ program, onProgramChange, nameRef }: Registra
             const res = await fetch('/api/internship/order', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ...form, program }),
+                body: JSON.stringify({ ...form, program, orderId: savedOrders()[orderKey(form.email, program)] }),
             })
             const data = await res.json().catch(() => ({}))
             if (!res.ok) throw new Error(data.error || 'Could not start the payment. Please try again.')
@@ -110,6 +132,8 @@ export function RegistrationForm({ program, onProgramChange, nameRef }: Registra
                 setBusy(false)
                 return
             }
+
+            saveOrder(form.email, program, data.orderId)
 
             if (!window.Razorpay) {
                 throw new Error('The secure payment window is still loading. Please check your connection and try again.')
@@ -124,7 +148,7 @@ export function RegistrationForm({ program, onProgramChange, nameRef }: Registra
                 name: 'Hayagreeva Skillspheree',
                 description: `Internship - ${program}`,
                 image: `${window.location.origin}/logo.png`,
-                prefill: { name: form.name, email: form.email, contact: form.phone },
+                prefill: { name: form.name, email: form.email, contact: form.phone.replace(/[\s-]/g, '') },
                 theme: { color: '#003676' },
                 handler: (response: RazorpaySuccess) => {
                     paid = true
