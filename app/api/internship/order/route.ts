@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
-import { INTERNSHIP_FEE_INR, PROGRAM_TITLES } from '@/lib/internship'
+import { INTERNSHIP_FEE_INR, PROGRAM_TITLES, SEMESTERS } from '@/lib/internship'
 import {
     findRegistration,
     notifyTeamOnce,
@@ -20,6 +20,14 @@ const registrationSchema = z.object({
         .transform((p) => p.replace(/[\s-]/g, ''))
         .pipe(z.string().regex(/^\+?\d{10,13}$/, 'Please enter a valid phone number.')),
     college: z.string().trim().min(2, 'Please enter your college or institute.').max(150),
+    usn: z
+        .string({ required_error: 'Please enter your USN / college ID.' })
+        .transform((v) => v.replace(/\s/g, '').toUpperCase())
+        .pipe(z.string().regex(/^[A-Z0-9\/-]{3,20}$/, 'Please enter a valid USN / college ID (letters and numbers only).')),
+    branch: z.string({ required_error: 'Please enter your branch.' }).trim().min(2, 'Please enter your branch.').max(100),
+    semester: z
+        .string({ required_error: 'Please choose your semester.' })
+        .refine((s) => SEMESTERS.includes(s), 'Please choose your semester.'),
     program: z.string().refine((p) => PROGRAM_TITLES.includes(p), 'Please choose a program.'),
     message: z.string().trim().max(250).optional(),
 })
@@ -39,10 +47,10 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'Please check your details.' }, { status: 400 })
     }
 
-    const { name, email, phone, college, program, message } = parsed.data
+    const { name, email, phone, college, usn, branch, semester, program, message } = parsed.data
     const amount = INTERNSHIP_FEE_INR * 100 // paise
     const receipt = receiptFor(email, program)
-    const notes = { name, email, phone, college, program, ...(message ? { message } : {}) }
+    const notes = { name, email, phone, college, usn, branch, semester, program, ...(message ? { message } : {}) }
 
     try {
         const query = new URLSearchParams({ receipt, count: '100', 'expand[]': 'payments' })

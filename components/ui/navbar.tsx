@@ -14,6 +14,7 @@ export function Navbar() {
     const navLinks = [
         { name: 'Home', href: '/' },
         { name: 'Our Courses', href: '/courses' },
+        { name: 'VTU Internship', href: '/internship' },
         { name: 'Mentors', href: '/team' },
         { name: 'About', href: '/about' },
     ]
@@ -45,12 +46,12 @@ export function Navbar() {
                 </Link>
 
                 {/* Desktop Navigation */}
-                <div className="hidden md:flex items-center gap-8">
+                <div className="hidden md:flex items-center gap-6 lg:gap-8">
                     {navLinks.map((item) => (
                         <Link
                             key={item.href}
                             href={item.href}
-                            className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors relative group"
+                            className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors relative group whitespace-nowrap"
                         >
                             {item.name}
                             <span className="absolute -bottom-1 left-0 w-0 h-0.5 bg-primary transition-all group-hover:w-full" />

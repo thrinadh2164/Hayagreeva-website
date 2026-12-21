@@ -40,6 +40,19 @@ export const PROGRAMS: Program[] = [
 
 export const PROGRAM_TITLES = PROGRAMS.map((p) => p.title)
 
+// VTU degrees run eight semesters; "Graduated" covers recent pass-outs.
+export const SEMESTERS = [
+    '1st Semester',
+    '2nd Semester',
+    '3rd Semester',
+    '4th Semester',
+    '5th Semester',
+    '6th Semester',
+    '7th Semester',
+    '8th Semester',
+    'Graduated',
+]
+
 export const FEE_INCLUDES = [
     'Live mentor guidance & project reviews',
     'Real-world capstone project',

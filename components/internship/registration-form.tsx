@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { INTERNSHIP_FEE_INR, PROGRAM_TITLES } from '@/lib/internship'
+import { INTERNSHIP_FEE_INR, PROGRAM_TITLES, SEMESTERS } from '@/lib/internship'
 
 interface RazorpaySuccess {
     razorpay_payment_id: string
@@ -34,9 +34,12 @@ interface Registration {
 }
 
 const fee = `₹${INTERNSHIP_FEE_INR.toLocaleString('en-IN')}`
-const emptyForm = { name: '', email: '', phone: '', college: '', message: '' }
+const emptyForm = { name: '', email: '', phone: '', college: '', usn: '', branch: '', semester: '', message: '' }
 const fieldClass =
     'bg-white/10 border-white/20 text-white placeholder:text-white/50 focus:border-[#8bc34a] focus:ring-[#8bc34a]/20 transition-all duration-300'
+const selectClass = 'bg-white/10 border-white/20 text-white focus:ring-[#8bc34a]/20 hover:bg-white/10 transition-colors'
+const menuClass = 'bg-[#002855] border-white/10 text-white'
+const optionClass = 'focus:bg-[#8bc34a]/20 focus:text-white cursor-pointer'
 
 interface RegistrationFormProps {
     program: string
@@ -51,8 +54,10 @@ export function RegistrationForm({ program, onProgramChange, nameRef }: Registra
     const [notice, setNotice] = useState<string | null>(null)
     const [done, setDone] = useState<{ registration: Registration; alreadyRegistered: boolean } | null>(null)
 
-    const handleChange = (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
-        setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }))
+    const handleChange = (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+        const { name, value } = e.target
+        setForm((prev) => ({ ...prev, [name]: name === 'usn' ? value.toUpperCase() : value }))
+    }
 
     async function confirmPayment(response: RazorpaySuccess) {
         try {
@@ -77,6 +82,10 @@ export function RegistrationForm({ program, onProgramChange, nameRef }: Registra
     async function handleSubmit(e: FormEvent) {
         e.preventDefault()
         if (busy) return // blocks double clicks while an order or the payment window is open
+        if (!form.semester) {
+            setError('Please choose your semester.')
+            return
+        }
         if (!program) {
             setError('Please choose a program.')
             return
@@ -214,6 +223,17 @@ export function RegistrationForm({ program, onProgramChange, nameRef }: Registra
                         <Input id="name" name="name" ref={nameRef} required maxLength={100} autoComplete="name" value={form.name} onChange={handleChange} placeholder="Your full name" className={fieldClass} />
                     </div>
                     <div className="space-y-2 text-left">
+                        <Label htmlFor="email">Email Address *</Label>
+                        <Input id="email" name="email" type="email" required maxLength={200} autoComplete="email" value={form.email} onChange={handleChange} placeholder="you@example.com" className={fieldClass} />
+                    </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="space-y-2 text-left">
+                        <Label htmlFor="phone">Phone Number *</Label>
+                        <Input id="phone" name="phone" type="tel" required autoComplete="tel" pattern="\+?[0-9\s\-]{10,16}" title="10 to 13 digits, optionally starting with +" value={form.phone} onChange={handleChange} placeholder="+91 98765 43210" className={fieldClass} />
+                    </div>
+                    <div className="space-y-2 text-left">
                         <Label htmlFor="college">College / Institute *</Label>
                         <Input id="college" name="college" required maxLength={150} autoComplete="organization" value={form.college} onChange={handleChange} placeholder="Name of your college" className={fieldClass} />
                     </div>
@@ -221,34 +241,51 @@ export function RegistrationForm({ program, onProgramChange, nameRef }: Registra
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="space-y-2 text-left">
-                        <Label htmlFor="email">Email Address *</Label>
-                        <Input id="email" name="email" type="email" required maxLength={200} autoComplete="email" value={form.email} onChange={handleChange} placeholder="you@example.com" className={fieldClass} />
+                        <Label htmlFor="usn">USN / College ID *</Label>
+                        <Input id="usn" name="usn" required maxLength={20} autoComplete="off" autoCapitalize="characters" value={form.usn} onChange={handleChange} placeholder="e.g. 1JT22CS001" className={fieldClass} />
                     </div>
                     <div className="space-y-2 text-left">
-                        <Label htmlFor="phone">Phone Number *</Label>
-                        <Input id="phone" name="phone" type="tel" required autoComplete="tel" pattern="\+?[0-9\s\-]{10,16}" title="10 to 13 digits, optionally starting with +" value={form.phone} onChange={handleChange} placeholder="+91 98765 43210" className={fieldClass} />
+                        <Label htmlFor="branch">Branch *</Label>
+                        <Input id="branch" name="branch" required maxLength={100} value={form.branch} onChange={handleChange} placeholder="e.g. Computer Science (CSE)" className={fieldClass} />
                     </div>
                 </div>
 
-                <div className="space-y-2 text-left">
-                    <Label htmlFor="program">Internship Program *</Label>
-                    <Select value={program} onValueChange={onProgramChange}>
-                        <SelectTrigger id="program" className="bg-white/10 border-white/20 text-white focus:ring-[#8bc34a]/20 hover:bg-white/10 transition-colors">
-                            <SelectValue placeholder="Choose a program" />
-                        </SelectTrigger>
-                        <SelectContent className="bg-[#002855] border-white/10 text-white">
-                            {PROGRAM_TITLES.map((title) => (
-                                <SelectItem key={title} value={title} className="focus:bg-[#8bc34a]/20 focus:text-white cursor-pointer">
-                                    {title} ({fee})
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="space-y-2 text-left">
+                        <Label htmlFor="semester">Semester *</Label>
+                        <Select value={form.semester} onValueChange={(semester) => setForm((prev) => ({ ...prev, semester }))}>
+                            <SelectTrigger id="semester" className={selectClass}>
+                                <SelectValue placeholder="Select semester" />
+                            </SelectTrigger>
+                            <SelectContent className={menuClass}>
+                                {SEMESTERS.map((semester) => (
+                                    <SelectItem key={semester} value={semester} className={optionClass}>
+                                        {semester}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </div>
+                    <div className="space-y-2 text-left md:col-span-2">
+                        <Label htmlFor="program">Internship Program *</Label>
+                        <Select value={program} onValueChange={onProgramChange}>
+                            <SelectTrigger id="program" className={selectClass}>
+                                <SelectValue placeholder="Choose a program" />
+                            </SelectTrigger>
+                            <SelectContent className={menuClass}>
+                                {PROGRAM_TITLES.map((title) => (
+                                    <SelectItem key={title} value={title} className={optionClass}>
+                                        {title} ({fee})
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </div>
                 </div>
 
                 <div className="space-y-2 text-left">
                     <Label htmlFor="message">Learning goals / anything we should know</Label>
-                    <Textarea id="message" name="message" maxLength={250} value={form.message} onChange={handleChange} placeholder="Your year / semester, goals or prior experience (optional)" className={`${fieldClass} h-20 resize-none`} />
+                    <Textarea id="message" name="message" maxLength={250} value={form.message} onChange={handleChange} placeholder="Your goals or prior experience (optional)" className={`${fieldClass} h-20 resize-none`} />
                 </div>
 
                 {error && (
