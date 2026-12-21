@@ -75,9 +75,20 @@ export function receiptFor(email: string, program: string): string {
     return RECEIPT_PREFIX + hash.slice(0, 30) // Razorpay caps receipts at 40 chars
 }
 
+// Constant-time check of a Razorpay HMAC-SHA256 signature (hex). Compares bytes, so any input is safe to pass.
+function hmacMatches(payload: string, signature: string, secret: string): boolean {
+    const expected = Buffer.from(crypto.createHmac('sha256', secret).update(payload).digest('hex'))
+    const given = Buffer.from(signature)
+    return expected.length === given.length && crypto.timingSafeEqual(expected, given)
+}
+
 export function verifySignature(orderId: string, paymentId: string, signature: string, secret: string): boolean {
-    const expected = crypto.createHmac('sha256', secret).update(`${orderId}|${paymentId}`).digest('hex')
-    return expected.length === signature.length && crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature))
+    return hmacMatches(`${orderId}|${paymentId}`, signature, secret)
+}
+
+// Razorpay signs each webhook's raw body with the secret entered when the webhook was created in its dashboard.
+export function verifyWebhookSignature(body: string, signature: string, secret: string): boolean {
+    return hmacMatches(body, signature, secret)
 }
 
 /**
