@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import {
     RECEIPT_PREFIX,
-    notifyTeamOnce,
+    sendRegistrationEmails,
     razorpay,
     razorpayKeys,
     registrationSummary,
@@ -39,7 +39,7 @@ export async function POST(req: Request) {
             return NextResponse.json({ error: 'This payment is not for an internship registration.' }, { status: 400 })
         }
 
-        await notifyTeamOnce(keys, order, paymentId)
+        await sendRegistrationEmails(keys, order, paymentId)
         return NextResponse.json({ status: 'registered', registration: registrationSummary(order, paymentId, Date.now()) })
     } catch (error) {
         console.error('Internship payment verification error:', error)
