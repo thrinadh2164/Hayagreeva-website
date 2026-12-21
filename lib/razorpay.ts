@@ -1,6 +1,6 @@
 // Server-only: reads the Razorpay secret. Import from API routes, never from client components.
 import crypto from 'node:crypto'
-import nodemailer, { type SendMailOptions } from 'nodemailer'
+import nodemailer from 'nodemailer'
 
 const API = 'https://api.razorpay.com/v1'
 export const RECEIPT_PREFIX = 'hsi_int_'
@@ -116,10 +116,16 @@ export function registrationSummary(order: RazorpayOrder, paymentId: string | nu
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 
-// Where the student's email links back to: /internship?payment=... shows their confirmation again.
-const SITE_URL = 'https://hayagreevaskillspheree.com'
+/**
+ * Emails the team about a paid registration once. The "notified" flag lives in the order's own notes,
+ * so a returning student (or a retried confirmation) does not trigger a duplicate email.
+ * Failures are only logged: the payment and the student's details are safe in Razorpay either way,
+ * and the next "Pay" click by that student retries the email.
+ */
+export async function notifyTeamOnce(keys: RazorpayKeys, order: RazorpayOrder, paymentId: string | null): Promise<void> {
+    const notes = orderNotes(order)
+    if (notes.notified === 'yes') return
 
-function teamMail(order: RazorpayOrder, notes: Record<string, string>, paymentId: string | null): SendMailOptions {
     const rows: [string, string][] = [
         ['Name', notes.name],
         ['Email', notes.email],
@@ -134,80 +140,24 @@ function teamMail(order: RazorpayOrder, notes: Record<string, string>, paymentId
         ['Razorpay Order ID', order.id],
         ['Message', notes.message || 'N/A'],
     ]
-    return {
-        from: process.env.EMAIL_USER,
-        to: process.env.EMAIL_USER,
-        replyTo: notes.email,
-        subject: `New Internship Registration (Paid): ${notes.name} - ${notes.program}`,
-        text: rows.map(([k, v]) => `${k}: ${v ?? 'N/A'}`).join('\n'),
-        html: `<h2>New Internship Registration (Paid)</h2>${rows
-            .map(([k, v]) => `<p><strong>${k}:</strong> ${escapeHtml(v ?? 'N/A')}</p>`)
-            .join('')}`,
-    }
-}
 
-function studentMail(order: RazorpayOrder, notes: Record<string, string>, paymentId: string | null): SendMailOptions {
-    const link = paymentId ? `${SITE_URL}/internship?payment=${encodeURIComponent(paymentId)}` : null
-    const rows: [string, string][] = [
-        ['Program', notes.program],
-        ['Name', notes.name],
-        ['USN / College ID', notes.usn],
-        ['Amount paid', `₹${(order.amount / 100).toLocaleString('en-IN')}`],
-        ['Razorpay payment ID', paymentId ?? 'in your Razorpay receipt'],
-    ]
-    const confirmed = `Your registration for the ${notes.program} internship at Hayagreeva Skillspheree is confirmed, and we have received your payment.`
-    const next = 'Our team will contact you on this email with your onboarding details. If you have a question, just reply to this email.'
-    return {
-        from: { name: 'Hayagreeva Skillspheree', address: process.env.EMAIL_USER ?? '' },
-        to: notes.email,
-        subject: `Registration confirmed: ${notes.program} internship`,
-        text: [
-            `Hi ${notes.name},`,
-            confirmed,
-            rows.map(([k, v]) => `${k}: ${v ?? 'N/A'}`).join('\n'),
-            next,
-            ...(link ? [`See your confirmation any time: ${link}`] : []),
-            'Hayagreeva Skillspheree',
-        ].join('\n\n'),
-        html: `<p>Hi ${escapeHtml(notes.name ?? '')},</p><p>${escapeHtml(confirmed)}</p><table cellpadding="6">${rows
-            .map(([k, v]) => `<tr><td>${k}</td><td><strong>${escapeHtml(v ?? 'N/A')}</strong></td></tr>`)
-            .join('')}</table><p>${escapeHtml(next)}</p>${
-            link ? `<p><a href="${link}">See your confirmation any time</a></p>` : ''
-        }<p>Hayagreeva Skillspheree</p>`,
-    }
-}
-
-// Sends one email. A failure is only logged: the payment and the student's details are safe in Razorpay either way.
-async function trySend(mail: SendMailOptions, who: string): Promise<boolean> {
     try {
         const transporter = nodemailer.createTransport({
             service: 'gmail',
             auth: { user: process.env.EMAIL_USER, pass: process.env.EMAIL_PASS },
         })
-        await transporter.sendMail(mail)
-        return true
+        await transporter.sendMail({
+            from: process.env.EMAIL_USER,
+            to: process.env.EMAIL_USER,
+            replyTo: notes.email,
+            subject: `New Internship Registration (Paid): ${notes.name} - ${notes.program}`,
+            text: rows.map(([k, v]) => `${k}: ${v ?? 'N/A'}`).join('\n'),
+            html: `<h2>New Internship Registration (Paid)</h2>${rows
+                .map(([k, v]) => `<p><strong>${k}:</strong> ${escapeHtml(v ?? 'N/A')}</p>`)
+                .join('')}`,
+        })
+        await razorpay(keys, `/orders/${order.id}`, { method: 'PATCH', body: { notes: { ...notes, notified: 'yes' } } })
     } catch (error) {
-        console.error(`Internship ${who} email failed:`, error)
-        return false
-    }
-}
-
-/**
- * Emails the team and the student about a paid registration, each once. The "notified" (team) and
- * "student_notified" flags live in the order's own notes, so a returning student, a retried confirmation or the
- * webhook never sends a duplicate, and an email that failed is retried the next time one of those comes in.
- */
-export async function sendRegistrationEmails(keys: RazorpayKeys, order: RazorpayOrder, paymentId: string | null): Promise<void> {
-    const notes = orderNotes(order)
-    const [team, student] = await Promise.all([
-        notes.notified !== 'yes' && trySend(teamMail(order, notes, paymentId), 'team'),
-        notes.student_notified !== 'yes' && !!notes.email && trySend(studentMail(order, notes, paymentId), 'student'),
-    ])
-    if (!team && !student) return
-    const flags = { ...(team ? { notified: 'yes' } : {}), ...(student ? { student_notified: 'yes' } : {}) }
-    try {
-        await razorpay(keys, `/orders/${order.id}`, { method: 'PATCH', body: { notes: { ...notes, ...flags } } })
-    } catch (error) {
-        console.error('Internship email flags could not be saved:', error)
+        console.error('Internship registration email failed:', error)
     }
 }

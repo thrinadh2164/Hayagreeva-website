@@ -4,7 +4,7 @@ import { INTERNSHIP_FEE_INR, PROGRAM_TITLES, SEMESTERS } from '@/lib/internship'
 import {
     fetchOrderWithPayments,
     findRegistration,
-    sendRegistrationEmails,
+    notifyTeamOnce,
     razorpay,
     razorpayKeys,
     receiptFor,
@@ -68,7 +68,7 @@ export async function POST(req: Request) {
         // Already paid for this program with this email: never open the payment window again.
         if (paid) {
             const paymentId = paid.payment?.id ?? null
-            await sendRegistrationEmails(keys, paid.order, paymentId)
+            await notifyTeamOnce(keys, paid.order, paymentId)
             return NextResponse.json({
                 status: 'registered',
                 registration: registrationSummary(paid.order, paymentId, paid.payment ? paid.payment.created_at * 1000 : null),

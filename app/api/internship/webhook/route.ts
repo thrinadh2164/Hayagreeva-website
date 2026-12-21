@@ -2,7 +2,7 @@ import { after, NextResponse } from 'next/server'
 import {
     RECEIPT_PREFIX,
     isPaid,
-    sendRegistrationEmails,
+    notifyTeamOnce,
     razorpay,
     razorpayKeys,
     verifyWebhookSignature,
@@ -44,7 +44,7 @@ export async function POST(req: Request) {
         await new Promise((resolve) => setTimeout(resolve, WAIT_MS))
         try {
             const order = await razorpay<RazorpayOrder>(keys, `/orders/${orderId}`)
-            if (order.receipt?.startsWith(RECEIPT_PREFIX)) await sendRegistrationEmails(keys, order, payment.id)
+            if (order.receipt?.startsWith(RECEIPT_PREFIX)) await notifyTeamOnce(keys, order, payment.id)
         } catch (error) {
             console.error('Internship webhook error:', error)
         }
