@@ -14,7 +14,11 @@ export interface RazorpayPayment {
     id: string
     status: string
     created_at: number
+    order_id?: string
 }
+
+// "authorized" counts too: with manual capture the money is already blocked on the student's account.
+export const isPaid = (payment: RazorpayPayment) => payment.status === 'captured' || payment.status === 'authorized'
 
 export interface RazorpayOrder {
     id: string
@@ -84,8 +88,7 @@ export function verifySignature(orderId: string, paymentId: string, signature: s
  */
 export function findRegistration(orders: RazorpayOrder[], amount: number) {
     for (const order of orders) {
-        // "authorized" counts too: with manual capture the money is already blocked on the student's account.
-        const payment = order.payments?.items.find((p) => p.status === 'captured' || p.status === 'authorized')
+        const payment = order.payments?.items.find(isPaid)
         if (payment || (order.status === 'paid' && !order.payments)) return { paid: { order, payment } }
     }
     return { pending: orders.find((o) => o.status !== 'paid' && o.amount === amount) }

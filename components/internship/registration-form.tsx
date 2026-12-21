@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, type ChangeEvent, type FormEvent, type RefObject } from 'react'
+import { useEffect, useState, type ChangeEvent, type FormEvent, type RefObject } from 'react'
 import Script from 'next/script'
 import { CheckCircle, Loader2, Lock } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -76,6 +76,26 @@ export function RegistrationForm({ program, onProgramChange, nameRef }: Registra
     const [notice, setNotice] = useState<string | null>(null)
     const [done, setDone] = useState<{ registration: Registration; alreadyRegistered: boolean } | null>(null)
 
+    function showRegistration(registration: Registration, alreadyRegistered: boolean) {
+        setDone({ registration, alreadyRegistered })
+        // Puts the payment ID in the address, so a refresh or a bookmark shows this confirmation again.
+        if (registration.paymentId) window.history.replaceState(null, '', `?payment=${encodeURIComponent(registration.paymentId)}`)
+    }
+
+    // Opened as /internship?payment=pay_...: show that registration instead of an empty form.
+    useEffect(() => {
+        const paymentId = new URLSearchParams(window.location.search).get('payment')
+        if (!paymentId) return
+        fetch(`/api/internship/status?payment=${encodeURIComponent(paymentId)}`)
+            .then(async (res) => {
+                const data = await res.json().catch(() => ({}))
+                if (!res.ok || !data.registration) throw new Error(data.error)
+                setDone({ registration: data.registration, alreadyRegistered: false })
+            })
+            .catch((err: Error) => setError(err.message || 'Could not load your registration. Please refresh in a moment.'))
+            .finally(() => document.getElementById('registration-form')?.scrollIntoView({ block: 'start' }))
+    }, [])
+
     const handleChange = (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
         const { name, value } = e.target
         setForm((prev) => ({ ...prev, [name]: name === 'usn' ? value.toUpperCase() : value }))
@@ -91,7 +111,7 @@ export function RegistrationForm({ program, onProgramChange, nameRef }: Registra
             const data = await res.json().catch(() => ({}))
             if (!res.ok) throw new Error(data.error)
             setError(null)
-            setDone({ registration: data.registration, alreadyRegistered: false })
+            showRegistration(data.registration, false)
         } catch {
             setError(
                 `Your payment (ID: ${response.razorpay_payment_id}) went through, but we could not confirm it automatically. Please do not pay again. Email us this payment ID and we will confirm your seat.`,
@@ -128,7 +148,7 @@ export function RegistrationForm({ program, onProgramChange, nameRef }: Registra
 
             // The server found a completed payment for this email + program: show it instead of charging again.
             if (data.status === 'registered') {
-                setDone({ registration: data.registration, alreadyRegistered: true })
+                showRegistration(data.registration, true)
                 setBusy(false)
                 return
             }
@@ -174,9 +194,10 @@ export function RegistrationForm({ program, onProgramChange, nameRef }: Registra
         }
     }
 
+    // Keeps the student's details: only the program is chosen again, so a second program needs no retyping.
     function startOver() {
+        window.history.replaceState(null, '', window.location.pathname)
         setDone(null)
-        setForm(emptyForm)
         setNotice(null)
         setError(null)
         onProgramChange('')
@@ -223,7 +244,7 @@ export function RegistrationForm({ program, onProgramChange, nameRef }: Registra
 
                 <p className="text-xs text-blue-200 leading-relaxed mb-6">
                     Our team will contact you on your registered email with your onboarding details. Keep your payment ID for
-                    reference.
+                    reference, or bookmark this page to see this confirmation again.
                 </p>
                 <Button
                     type="button"
