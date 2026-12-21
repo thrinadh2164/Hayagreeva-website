@@ -1,0 +1,129 @@
+// Server-only: reads the Razorpay secret. Import from API routes, never from client components.
+import crypto from 'node:crypto'
+import nodemailer from 'nodemailer'
+
+const API = 'https://api.razorpay.com/v1'
+export const RECEIPT_PREFIX = 'hsi_int_'
+
+export interface RazorpayKeys {
+    keyId: string
+    keySecret: string
+}
+
+export interface RazorpayPayment {
+    id: string
+    status: string
+    created_at: number
+}
+
+export interface RazorpayOrder {
+    id: string
+    amount: number
+    currency: string
+    receipt: string
+    status: 'created' | 'attempted' | 'paid'
+    notes: Record<string, string> | [] // Razorpay sends [] when an order has no notes
+    payments?: { items: RazorpayPayment[] }
+}
+
+export function razorpayKeys(): RazorpayKeys | null {
+    const keyId = process.env.RAZORPAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID
+    const keySecret = process.env.RAZORPAY_KEY_SECRET
+    return keyId && keySecret ? { keyId, keySecret } : null
+}
+
+export async function razorpay<T>(keys: RazorpayKeys, path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+    const res = await fetch(`${API}${path}`, {
+        method: init.method ?? 'GET',
+        headers: {
+            Authorization: `Basic ${Buffer.from(`${keys.keyId}:${keys.keySecret}`).toString('base64')}`,
+            'Content-Type': 'application/json',
+        },
+        body: init.body === undefined ? undefined : JSON.stringify(init.body),
+        cache: 'no-store',
+        signal: AbortSignal.timeout(10_000),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(`Razorpay ${res.status}: ${data?.error?.description ?? 'request failed'}`)
+    return data as T
+}
+
+// One fixed receipt per student + program, so a retry finds the earlier order instead of making a new one.
+export function receiptFor(email: string, program: string): string {
+    const hash = crypto.createHash('sha256').update(`${email.trim().toLowerCase()}|${program}`).digest('hex')
+    return RECEIPT_PREFIX + hash.slice(0, 30) // Razorpay caps receipts at 40 chars
+}
+
+export function verifySignature(orderId: string, paymentId: string, signature: string, secret: string): boolean {
+    const expected = crypto.createHmac('sha256', secret).update(`${orderId}|${paymentId}`).digest('hex')
+    return expected.length === signature.length && crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature))
+}
+
+/**
+ * Decides what a "Pay" click should do, given every order already made for this student + program:
+ * - paid:    a payment went through (even if the browser never reported back), so do not charge again.
+ * - pending: an unpaid order at today's fee exists (popup was closed), so reuse it.
+ * - neither: the caller creates the first order.
+ */
+export function findRegistration(orders: RazorpayOrder[], amount: number) {
+    for (const order of orders) {
+        // "authorized" counts too: with manual capture the money is already blocked on the student's account.
+        const payment = order.payments?.items.find((p) => p.status === 'captured' || p.status === 'authorized')
+        if (payment || (order.status === 'paid' && !order.payments)) return { paid: { order, payment } }
+    }
+    return { pending: orders.find((o) => o.status !== 'paid' && o.amount === amount) }
+}
+
+export function orderNotes(order: RazorpayOrder): Record<string, string> {
+    return Array.isArray(order.notes) ? {} : order.notes
+}
+
+export function registrationSummary(order: RazorpayOrder, paymentId: string | null, paidAt: number | null) {
+    const notes = orderNotes(order)
+    return { program: notes.program, email: notes.email, paymentId, amount: order.amount / 100, paidAt }
+}
+
+const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
+
+/**
+ * Emails the team about a paid registration once. The "notified" flag lives in the order's own notes,
+ * so a returning student (or a retried confirmation) does not trigger a duplicate email.
+ * Failures are only logged: the payment and the student's details are safe in Razorpay either way,
+ * and the next "Pay" click by that student retries the email.
+ */
+export async function notifyTeamOnce(keys: RazorpayKeys, order: RazorpayOrder, paymentId: string | null): Promise<void> {
+    const notes = orderNotes(order)
+    if (notes.notified === 'yes') return
+
+    const rows: [string, string][] = [
+        ['Name', notes.name],
+        ['Email', notes.email],
+        ['Phone', notes.phone],
+        ['College / Institute', notes.college],
+        ['Program', notes.program],
+        ['Amount Paid', `INR ${(order.amount / 100).toLocaleString('en-IN')}`],
+        ['Razorpay Payment ID', paymentId ?? 'see Razorpay dashboard'],
+        ['Razorpay Order ID', order.id],
+        ['Message', notes.message || 'N/A'],
+    ]
+
+    try {
+        const transporter = nodemailer.createTransport({
+            service: 'gmail',
+            auth: { user: process.env.EMAIL_USER, pass: process.env.EMAIL_PASS },
+        })
+        await transporter.sendMail({
+            from: process.env.EMAIL_USER,
+            to: process.env.EMAIL_USER,
+            replyTo: notes.email,
+            subject: `New Internship Registration (Paid): ${notes.name} - ${notes.program}`,
+            text: rows.map(([k, v]) => `${k}: ${v ?? 'N/A'}`).join('\n'),
+            html: `<h2>New Internship Registration (Paid)</h2>${rows
+                .map(([k, v]) => `<p><strong>${k}:</strong> ${escapeHtml(v ?? 'N/A')}</p>`)
+                .join('')}`,
+        })
+        await razorpay(keys, `/orders/${order.id}`, { method: 'PATCH', body: { notes: { ...notes, notified: 'yes' } } })
+    } catch (error) {
+        console.error('Internship registration email failed:', error)
+    }
+}

@@ -1,0 +1,288 @@
+'use client'
+
+import { useState, type ChangeEvent, type FormEvent, type RefObject } from 'react'
+import Script from 'next/script'
+import { CheckCircle, Loader2, Lock } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { INTERNSHIP_FEE_INR, PROGRAM_TITLES } from '@/lib/internship'
+
+interface RazorpaySuccess {
+    razorpay_payment_id: string
+    razorpay_order_id: string
+    razorpay_signature: string
+}
+
+declare global {
+    interface Window {
+        Razorpay?: new (options: Record<string, unknown>) => {
+            open(): void
+            on(event: 'payment.failed', handler: (response: { error?: { description?: string } }) => void): void
+        }
+    }
+}
+
+interface Registration {
+    program: string
+    email: string
+    paymentId: string | null
+    amount: number
+    paidAt: number | null
+}
+
+const fee = `₹${INTERNSHIP_FEE_INR.toLocaleString('en-IN')}`
+const emptyForm = { name: '', email: '', phone: '', college: '', message: '' }
+const fieldClass =
+    'bg-white/10 border-white/20 text-white placeholder:text-white/50 focus:border-[#8bc34a] focus:ring-[#8bc34a]/20 transition-all duration-300'
+
+interface RegistrationFormProps {
+    program: string
+    onProgramChange: (program: string) => void
+    nameRef: RefObject<HTMLInputElement | null>
+}
+
+export function RegistrationForm({ program, onProgramChange, nameRef }: RegistrationFormProps) {
+    const [form, setForm] = useState(emptyForm)
+    const [busy, setBusy] = useState(false)
+    const [error, setError] = useState<string | null>(null)
+    const [notice, setNotice] = useState<string | null>(null)
+    const [done, setDone] = useState<{ registration: Registration; alreadyRegistered: boolean } | null>(null)
+
+    const handleChange = (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+        setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }))
+
+    async function confirmPayment(response: RazorpaySuccess) {
+        try {
+            const res = await fetch('/api/internship/verify', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(response),
+            })
+            const data = await res.json().catch(() => ({}))
+            if (!res.ok) throw new Error(data.error)
+            setError(null)
+            setDone({ registration: data.registration, alreadyRegistered: false })
+        } catch {
+            setError(
+                `Your payment (ID: ${response.razorpay_payment_id}) went through, but we could not confirm it automatically. Please do not pay again. Email us this payment ID and we will confirm your seat.`,
+            )
+        } finally {
+            setBusy(false)
+        }
+    }
+
+    async function handleSubmit(e: FormEvent) {
+        e.preventDefault()
+        if (busy) return // blocks double clicks while an order or the payment window is open
+        if (!program) {
+            setError('Please choose a program.')
+            return
+        }
+
+        setBusy(true)
+        setError(null)
+        setNotice(null)
+
+        try {
+            const res = await fetch('/api/internship/order', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ...form, program }),
+            })
+            const data = await res.json().catch(() => ({}))
+            if (!res.ok) throw new Error(data.error || 'Could not start the payment. Please try again.')
+
+            // The server found a completed payment for this email + program: show it instead of charging again.
+            if (data.status === 'registered') {
+                setDone({ registration: data.registration, alreadyRegistered: true })
+                setBusy(false)
+                return
+            }
+
+            if (!window.Razorpay) {
+                throw new Error('The secure payment window is still loading. Please check your connection and try again.')
+            }
+
+            let paid = false
+            const checkout = new window.Razorpay({
+                key: data.keyId,
+                order_id: data.orderId,
+                amount: data.amount,
+                currency: data.currency,
+                name: 'Hayagreeva Skillspheree',
+                description: `Internship - ${program}`,
+                image: `${window.location.origin}/logo.png`,
+                prefill: { name: form.name, email: form.email, contact: form.phone },
+                theme: { color: '#003676' },
+                handler: (response: RazorpaySuccess) => {
+                    paid = true
+                    void confirmPayment(response)
+                },
+                modal: {
+                    ondismiss: () => {
+                        if (paid) return
+                        setBusy(false)
+                        setNotice(
+                            'Payment not completed, so nothing was charged. Click Pay again whenever you are ready: you will continue this same registration and can never be charged twice for it.',
+                        )
+                    },
+                },
+            })
+            checkout.on('payment.failed', (response) =>
+                setError(response.error?.description || 'Payment failed. Please try again or use another payment method.'),
+            )
+            checkout.open()
+        } catch (err) {
+            setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.')
+            setBusy(false)
+        }
+    }
+
+    function startOver() {
+        setDone(null)
+        setForm(emptyForm)
+        setNotice(null)
+        setError(null)
+        onProgramChange('')
+    }
+
+    if (done) {
+        const { registration, alreadyRegistered } = done
+        const rows: [string, string][] = [
+            ['Program', registration.program],
+            ['Registered email', registration.email],
+            ['Razorpay payment ID', registration.paymentId ?? 'Shared in your Razorpay receipt email'],
+            ['Amount paid', `₹${registration.amount.toLocaleString('en-IN')}`],
+        ]
+        if (registration.paidAt) {
+            rows.push([
+                'Paid on',
+                new Date(registration.paidAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
+            ])
+        }
+
+        return (
+            <div className="text-center" role="status">
+                <CheckCircle className="w-14 h-14 text-[#8bc34a] mx-auto mb-4" />
+                <span className="inline-block text-xs font-semibold tracking-wider uppercase px-3 py-1 rounded-full bg-[#8bc34a]/15 text-[#8bc34a] border border-[#8bc34a]/30 mb-4">
+                    {alreadyRegistered ? 'Already registered' : 'Payment confirmed'}
+                </span>
+                <h3 className="text-2xl font-bold mb-2">
+                    {alreadyRegistered ? 'You are already registered' : 'Welcome to Hayagreeva Skillspheree!'}
+                </h3>
+                <p className="text-blue-100 text-sm leading-relaxed mb-6 max-w-md mx-auto">
+                    {alreadyRegistered
+                        ? 'We found a completed payment for this program with this email, so there is nothing more to pay.'
+                        : 'Your payment was successful and your internship seat is confirmed.'}
+                </p>
+
+                <dl className="text-left bg-[#002855]/60 border border-white/10 rounded-2xl divide-y divide-white/10 mb-6">
+                    {rows.map(([label, value]) => (
+                        <div key={label} className="flex justify-between gap-4 px-5 py-3 text-sm">
+                            <dt className="text-blue-200">{label}</dt>
+                            <dd className="font-semibold text-white text-right break-all">{value}</dd>
+                        </div>
+                    ))}
+                </dl>
+
+                <p className="text-xs text-blue-200 leading-relaxed mb-6">
+                    Our team will contact you on your registered email with your onboarding details. Keep your payment ID for
+                    reference.
+                </p>
+                <Button
+                    type="button"
+                    variant="outline"
+                    onClick={startOver}
+                    className="border-white/30 bg-transparent text-white hover:bg-white hover:text-[#003676] font-semibold"
+                >
+                    Register for another program
+                </Button>
+            </div>
+        )
+    }
+
+    return (
+        <>
+            <Script src="https://checkout.razorpay.com/v1/checkout.js" strategy="lazyOnload" />
+            <form onSubmit={handleSubmit} className="space-y-5">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="space-y-2 text-left">
+                        <Label htmlFor="name">Full Name *</Label>
+                        <Input id="name" name="name" ref={nameRef} required maxLength={100} autoComplete="name" value={form.name} onChange={handleChange} placeholder="Your full name" className={fieldClass} />
+                    </div>
+                    <div className="space-y-2 text-left">
+                        <Label htmlFor="college">College / Institute *</Label>
+                        <Input id="college" name="college" required maxLength={150} autoComplete="organization" value={form.college} onChange={handleChange} placeholder="Name of your college" className={fieldClass} />
+                    </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="space-y-2 text-left">
+                        <Label htmlFor="email">Email Address *</Label>
+                        <Input id="email" name="email" type="email" required maxLength={200} autoComplete="email" value={form.email} onChange={handleChange} placeholder="you@example.com" className={fieldClass} />
+                    </div>
+                    <div className="space-y-2 text-left">
+                        <Label htmlFor="phone">Phone Number *</Label>
+                        <Input id="phone" name="phone" type="tel" required autoComplete="tel" pattern="\+?[0-9\s\-]{10,16}" title="10 to 13 digits, optionally starting with +" value={form.phone} onChange={handleChange} placeholder="+91 98765 43210" className={fieldClass} />
+                    </div>
+                </div>
+
+                <div className="space-y-2 text-left">
+                    <Label htmlFor="program">Internship Program *</Label>
+                    <Select value={program} onValueChange={onProgramChange}>
+                        <SelectTrigger id="program" className="bg-white/10 border-white/20 text-white focus:ring-[#8bc34a]/20 hover:bg-white/10 transition-colors">
+                            <SelectValue placeholder="Choose a program" />
+                        </SelectTrigger>
+                        <SelectContent className="bg-[#002855] border-white/10 text-white">
+                            {PROGRAM_TITLES.map((title) => (
+                                <SelectItem key={title} value={title} className="focus:bg-[#8bc34a]/20 focus:text-white cursor-pointer">
+                                    {title} ({fee})
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                </div>
+
+                <div className="space-y-2 text-left">
+                    <Label htmlFor="message">Learning goals / anything we should know</Label>
+                    <Textarea id="message" name="message" maxLength={250} value={form.message} onChange={handleChange} placeholder="Your year / semester, goals or prior experience (optional)" className={`${fieldClass} h-20 resize-none`} />
+                </div>
+
+                {error && (
+                    <p role="alert" className="text-sm text-red-100 bg-red-500/15 border border-red-400/30 rounded-xl px-4 py-3">
+                        {error}
+                    </p>
+                )}
+                {notice && !error && (
+                    <p role="status" className="text-sm text-blue-50 bg-white/10 border border-white/15 rounded-xl px-4 py-3">
+                        {notice}
+                    </p>
+                )}
+
+                <Button
+                    type="submit"
+                    disabled={busy}
+                    className="w-full bg-[#8bc34a] hover:bg-[#7cb342] text-white font-bold h-12 text-lg shadow-lg shadow-[#8bc34a]/20 transition-all duration-300 hover:scale-[1.02]"
+                >
+                    {busy ? (
+                        <>
+                            <Loader2 className="mr-2 h-5 w-5 animate-spin" /> Opening secure checkout...
+                        </>
+                    ) : (
+                        <>
+                            <Lock className="mr-2 h-5 w-5" /> Pay {fee} &amp; Register
+                        </>
+                    )}
+                </Button>
+
+                <p className="text-xs text-blue-200 text-center leading-relaxed">
+                    Secured by Razorpay: UPI, cards and netbanking. Closed the payment window? Just click Pay again, because you
+                    can never be charged twice for the same program.
+                </p>
+            </form>
+        </>
+    )
+}
